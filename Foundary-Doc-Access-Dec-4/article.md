@@ -17,6 +17,8 @@ The assistant has access to two synthetic documents:
 
 I created two test employees in Microsoft Entra ID. The support rep belongs to the Support group. The supervisor belongs to both Support and Supervisors.
 
+*[Insert screenshot 1 — the group membership check showing the support rep in Support and the supervisor in both groups.]*
+
 Both employees use the same Foundry agent and Azure AI Search index.
 
 I configured document permissions in the Search index using a `groupIds` field. Permission filtering is enabled on the index, and each document has the Entra group ID allowed to access it.
@@ -33,14 +35,11 @@ The test creates a fresh conversation for each employee and invokes the same age
 
 It also checks that both requests use the same retrieval arguments. This matters because I don't want to compare two different searches and attribute the difference to permissions.
 
-Here's what the retrieval tool returned:
+*[Insert screenshot 2 — the PowerShell command that ran the RAG test and the `Verified` result.]*
 
-| Employee | Documents returned |
-|---|---|
-| Support rep | `support-handbook` |
-| Supervisor | `support-handbook`, `supervisor-guide` |
+The retrieval tool returned one document for the support rep, `support-handbook`. For the supervisor, it returned `supervisor-guide` and `support-handbook`.
 
-The support rep received one document. The supervisor received two.
+*[Insert screenshot 3 — the PowerShell results showing the documents returned for each employee.]*
 
 The test also checked the reference codes in the retrieved content and the agent's response. Both requests passed. [Verification code](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1) · [Reproduce the lab](./screenshot-guide.md)
 
@@ -59,7 +58,7 @@ The two requests used the same retrieval query variants:
 - `Evergreen support handbook reference code`
 - `Evergreen support supervisor escalation guide reference code`
 
-The difference was in the documents returned, not the search arguments.
+*[Insert screenshot 4 — the two tool results in the workspace’s `AppGenAIContent` table. Show the search terms and the document IDs for each trace.]*
 
 This is the evidence I wanted to see. The chat response tells me what the model said. The tool result shows which documents were returned to the agent.
 
@@ -86,4 +85,6 @@ In this test, I could see the same agent receive the same question from two empl
 
 I could also inspect those retrieval results in Foundry telemetry rather than relying on the chat transcript alone.
 
-If your team reviews internal AI assistants, can you see which documents were actually returned for a particular employee's request, or are you relying on the answer the model generated?
+One of the labs I teach in AdversaryLab starts with two Foundry agents and one harmless test phrase. Only one agent blocks it. You use the traces and each agent’s guardrail settings to explain why.
+
+My [AdversaryLab membership](https://www.theadversarylab.com/) is $99/month and includes the 14-lab Azure Cloud & AI Security Engineering course. If you get a trace you can’t explain, bring it to my weekly live workshop and we’ll look at it together.
