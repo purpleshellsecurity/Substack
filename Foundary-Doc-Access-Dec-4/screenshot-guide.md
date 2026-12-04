@@ -11,7 +11,7 @@ Both accounts will ask the same AI agent the same question. You will then check 
 
 You need a disposable Azure subscription. The lab creates Azure resources that can cost money.
 
-If you already have this lab deployed and still have its original `.deployment` folder, skip to [Step 3](#3-open-your-existing-lab). Otherwise, start at Step 1.
+If you already have this lab deployed and still have its original `.deployment` folder, skip to [Step 4](#4-open-your-existing-lab). Otherwise, start at Step 1.
 
 ## 1. Get the tools and accounts ready
 
@@ -39,35 +39,53 @@ The supported lab setup uses Central US for Foundry and Azure AI Search. Check t
 
 More details: [Lab requirements](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/docs/RAG.md#prerequisites).
 
-## 2. Download the lab and prepare a new run
+## 2. Download the lab
 
-Open PowerShell in a folder where you want the lab files. The commands below download the version used for the recorded test.
+Open PowerShell in the folder where you want the lab files. These commands download the version used for the recorded test.
 
 ```powershell
-git clone https://github.com/purpleshellsecurity/AdversaryLabAIAzure.git rag-capture
-if ($LASTEXITCODE -ne 0) { throw 'Clone failed. Choose a folder that does not already exist.' }
-
-Set-Location rag-capture
-git checkout --detach 2bb15521c2d388bccb4947f9adb98d1bf2a0ea83
-if ($LASTEXITCODE -ne 0) { throw 'Could not select the lab version.' }
-
 $ErrorActionPreference = 'Stop'
-$run = './Invoke-AdversaryLab.ps1'
 
+git clone https://github.com/purpleshellsecurity/AdversaryLabAIAzure.git rag-capture
+if ($LASTEXITCODE -ne 0) {
+    throw 'Clone failed. Choose a folder that does not already exist.'
+}
+
+Set-Location -Path 'rag-capture'
+
+git checkout --detach 2bb15521c2d388bccb4947f9adb98d1bf2a0ea83
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not select the lab version.'
+}
+
+$run = './Invoke-AdversaryLab.ps1'
 & $run -Action Prerequisites
 ```
 
-Sign in with the account you will use to set up the lab. Check that the tenant and subscription shown are the ones you intend to use.
+## 3. Sign in and create a new lab
+
+Sign in with the account you will use to set up the lab. Check that the tenant and subscription are the ones you intend to use.
 
 ```powershell
-$sub = Read-Host 'Sandbox subscription ID'
-$context = (Connect-AzAccount -Subscription $sub -Scope Process).Context
+$subscriptionId = Read-Host 'Sandbox subscription ID'
+
+$connectParameters = @{
+    Subscription = $subscriptionId
+    Scope = 'Process'
+    ErrorAction = 'Stop'
+}
+
+$operatorSignIn = Connect-AzAccount @connectParameters
+$context = $operatorSignIn.Context
+
+if (-not $context) {
+    throw 'Azure sign-in did not return a context.'
+}
+
 $context | Select-Object Account, Tenant, Subscription
 ```
 
-## 3. Create the lab
-
-The next commands create a new ID for this run and ask you for the four Entra object IDs.
+Create a new ID for this run and enter the four Entra object IDs when asked.
 
 Enter the IDs in this order:
 
@@ -77,13 +95,18 @@ Enter the IDs in this order:
 4. Supervisors group.
 
 ```powershell
+$operator = Get-AzADUser -SignedIn -ErrorAction Stop
+if (-not $operator.Id) {
+    throw 'Could not read the signed-in operator object ID.'
+}
+
 $labId = 'foundry' + [guid]::NewGuid().ToString('N').Substring(0, 10)
 
 $lab = @{
     LabId = $labId
     TenantId = $context.Tenant.Id
     SubscriptionId = $context.Subscription.Id
-    OperatorObjectId = [string](Get-AzADUser -SignedIn).Id
+    OperatorObjectId = [string]$operator.Id
     Location = 'centralus'
     ModelName = 'gpt-4.1'
     ModelVersion = '2025-04-14'
@@ -100,14 +123,13 @@ $shared = @{
     SupervisorGroupObjectId = (Read-Host 'Supervisors group object ID')
 }
 
-$labId
-& $run -Action Initialize -Parameters @{LabSettings=$lab; SharedPrerequisites=$shared}
-```
+& $run -Action Initialize -Parameters @{
+    LabSettings = $lab
+    SharedPrerequisites = $shared
+}
 
-Before creating anything in Azure, preview the deployment:
+$phase = @{ Phase = 'Foundation' }
 
-```powershell
-$phase = @{Phase='Foundation'}
 & $run -Action Deploy -LabId $labId -Parameters $phase -WhatIf
 ```
 
@@ -138,7 +160,9 @@ if (-not $labId) {
 $context = & $run -Action SelectContext -LabId $labId
 $state = & $run -Action Restore -LabId $labId
 
-& $run -Action Foundation -LabId $labId -Parameters @{WaitSeconds=600}
+& $run -Action Foundation -LabId $labId -Parameters @{
+    WaitSeconds = 600
+}
 ```
 
 Keep the `.deployment` folder created by the lab. It contains the saved settings and test results needed to continue.
@@ -151,19 +175,26 @@ The next commands will open a sign-in prompt twice.
 - Second, sign in as the **supervisor**.
 
 ```powershell
-$login = @{
+$loginParameters = @{
     Tenant = $context.Tenant.Id
     Subscription = $context.Subscription.Id
     Scope = 'Process'
     ErrorAction = 'Stop'
 }
 
-$support = (Connect-AzAccount @login -ContextName "support-$labId").Context
-$supervisor = (Connect-AzAccount @login -ContextName "supervisor-$labId").Context
+$supportSignIn = Connect-AzAccount @loginParameters -ContextName "support-$labId"
+$supervisorSignIn = Connect-AzAccount @loginParameters -ContextName "supervisor-$labId"
 
-Set-AzContext -Context $context -Scope Process | Out-Null
+$support = $supportSignIn.Context
+$supervisor = $supervisorSignIn.Context
 
-$test = @{
+if (-not $support -or -not $supervisor) {
+    throw 'Both employee sign-ins must complete successfully.'
+}
+
+Set-AzContext -Context $context -Scope Process -ErrorAction Stop | Out-Null
+
+$testParameters = @{
     SupportContext = $support
     SupervisorContext = $supervisor
     SupportGroupObjectId = $state.SupportGroupObjectId
@@ -171,13 +202,16 @@ $test = @{
     WaitSeconds = 600
 }
 
-$result = & $run -Action Rag -LabId $labId -Parameters $test
+$result = & $run -Action Rag -LabId $labId -Parameters $testParameters
 
 if ($result.Status -ne 'Verified') {
     throw 'The test did not pass. Check the error before continuing.'
 }
 
 $rows = @($result.Requests)
+if ($rows.Count -ne 2) {
+    throw 'The test did not return results for both employees.'
+}
 ```
 
 The script uploads two sample documents, signs in as each employee, and asks the same question in a separate conversation:
@@ -193,10 +227,12 @@ Run this:
 ```powershell
 Clear-Host
 
-$rows | Select-Object Persona, @{
+$documentResults = $rows | Select-Object Persona, @{
     Name = 'Documents returned'
     Expression = { $_.RetrievedDocumentIds -join ', ' }
-} | Format-Table -AutoSize -Wrap
+}
+
+$documentResults | Format-Table -AutoSize -Wrap
 ```
 
 You should see:
@@ -215,37 +251,59 @@ It shows that the search returned only the handbook for the support rep. For the
 Run this while the lab is still deployed:
 
 ```powershell
-$endpoint = "https://alaz-${labId}.services.ai.azure.com/api/projects/foundation"
-$accounts = @{'Support rep'=$support; 'Supervisor'=$supervisor}
+$projectEndpoint = "https://alaz-$labId.services.ai.azure.com/api/projects/foundation"
+$employeeContexts = @{
+    'Support rep' = $support
+    'Supervisor' = $supervisor
+}
 
 $answers = foreach ($row in $rows) {
-    $auth = @{
+    $tokenParameters = @{
         ResourceUrl = 'https://ai.azure.com'
-        DefaultProfile = $accounts[$row.Persona]
+        DefaultProfile = $employeeContexts[$row.Persona]
         AsSecureString = $true
+        ErrorAction = 'Stop'
     }
 
-    $token = (Get-AzAccessToken @auth).Token
-    $uri = "$endpoint/openai/v1/responses/$($row.ResponseId)"
-    $reply = Invoke-RestMethod -Uri $uri -Authentication Bearer -Token $token
+    $token = (Get-AzAccessToken @tokenParameters).Token
+    $responseUri = "$projectEndpoint/openai/v1/responses/$($row.ResponseId)"
+
+    $requestParameters = @{
+        Uri = $responseUri
+        Method = 'Get'
+        Authentication = 'Bearer'
+        Token = $token
+        TimeoutSec = 45
+        MaximumRedirection = 0
+        ErrorAction = 'Stop'
+    }
+
+    $reply = Invoke-RestMethod @requestParameters
 
     if ($reply.id -ne $row.ResponseId) {
-        throw 'The response ID did not match.'
+        throw 'The response ID did not match the saved test result.'
     }
 
-    $text = @($reply.output | Where-Object type -eq 'message' |
-        ForEach-Object { $_.content } | Where-Object type -eq 'output_text' |
-        ForEach-Object { $_.text }) -join ' '
+    $answerText = @(
+        $reply.output |
+            Where-Object { $_.type -eq 'message' } |
+            ForEach-Object { $_.content } |
+            Where-Object { $_.type -eq 'output_text' } |
+            ForEach-Object { $_.text }
+    ) -join ' '
 
-    if ([string]::IsNullOrWhiteSpace($text)) {
-        throw 'No answer text was returned.'
+    if ([string]::IsNullOrWhiteSpace($answerText)) {
+        throw "No answer text was returned for $($row.Persona)."
     }
 
-    [pscustomobject]@{Employee=$row.Persona; Answer=$text}
+    [pscustomobject]@{
+        Employee = $row.Persona
+        Answer = $answerText
+    }
 }
 
 Clear-Host
-$answers | Format-List Employee, Answer
+$answers | Format-List -Property Employee, Answer
 ```
 
 The support rep's answer should contain the handbook code. The supervisor's answer should contain both codes.
@@ -261,23 +319,28 @@ This check helps make the comparison fair. It confirms that the agent used the s
 Run:
 
 ```powershell
-$bad = @($rows | Where-Object {
-    $_.ToolArgumentsHashSchema -ne 'CanonicalJson-v1' -or
-    [string]::IsNullOrWhiteSpace($_.ToolArgumentsHash)
-})
+$badResults = @(
+    $rows | Where-Object {
+        $_.ToolArgumentsHashSchema -ne 'CanonicalJson-v1' -or
+        [string]::IsNullOrWhiteSpace($_.ToolArgumentsHash)
+    }
+)
 
-if ($rows.Count -ne 2 -or $bad.Count) {
+if ($rows.Count -ne 2 -or $badResults.Count -gt 0) {
     throw 'The comparison evidence is incomplete.'
 }
 
-Clear-Host
-'Both searches used the same arguments: ' +
-    ($rows[0].ToolArgumentsHash -ceq $rows[1].ToolArgumentsHash)
+$sameSearchArguments = $rows[0].ToolArgumentsHash -ceq $rows[1].ToolArgumentsHash
 
-$rows | Select-Object Persona, Status, MatchedBy, @{
+Clear-Host
+"Both searches used the same arguments: $sameSearchArguments"
+
+$traceResults = $rows | Select-Object Persona, Status, MatchedBy, @{
     Name = 'Trace found'
     Expression = { -not [string]::IsNullOrWhiteSpace($_.TraceId) }
-} | Format-Table -AutoSize
+}
+
+$traceResults | Format-Table -AutoSize
 ```
 
 You should see:
@@ -311,14 +374,14 @@ When you are ready, create a list of the resources the lab plans to remove:
 
 ```powershell
 $preview = & $run -Action Inventory -LabId $labId
-Get-Content -LiteralPath $preview.PreviewPath -Raw
+Get-Content -LiteralPath $preview.PreviewPath -Raw -ErrorAction Stop
 
-$remove = @{
+$removeParameters = @{
     PreviewPath = $preview.PreviewPath
     ApprovedPreviewSha256 = $preview.PreviewSha256
 }
 
-& $run -Action Remove -LabId $labId -Parameters $remove -WhatIf
+& $run -Action Remove -LabId $labId -Parameters $removeParameters -WhatIf
 ```
 
 Read the list carefully. Make sure it contains only the test resources you intend to remove. The shared test accounts and groups should be kept.
@@ -326,9 +389,10 @@ Read the list carefully. Make sure it contains only the test resources you inten
 Only after you have checked and approved that exact list, run:
 
 ```powershell
-& $run -Action Remove -LabId $labId -Parameters $remove -Confirm
+& $run -Action Remove -LabId $labId -Parameters $removeParameters -Confirm
 
-$end = Get-Content (Join-Path $state.Directory 'batch6.json') -Raw |
+$receiptPath = Join-Path $state.Directory 'batch6.json'
+$end = Get-Content -LiteralPath $receiptPath -Raw -ErrorAction Stop |
     ConvertFrom-Json
 
 $end.Teardown | Select-Object Status, Applied
@@ -337,3 +401,9 @@ $end.Teardown | Select-Object Status, Applied
 Look for `VerifiedAbsent` and `True`. Keep the local `.deployment` folder because it contains the record of the run.
 
 More detail: [Lab cleanup instructions](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/docs/BATCH6.md#inventory-approval-and-teardown).
+
+## PowerShell style used in this guide
+
+The commands use the Purple Shell Security baseline: full cmdlet names, named parameters, explicit error handling for important Azure operations, parameter splatting for longer commands, and clear separation between the data being checked and the output shown on screen.
+
+See [PowerShell coding standard](./powershell-coding-standard.md) for the wider project standard.
