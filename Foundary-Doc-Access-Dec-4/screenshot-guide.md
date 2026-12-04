@@ -1,49 +1,84 @@
-# Reproduce the Foundry document access lab
+# Reproduce the Foundry document access test
 
-Sign in as two employees, ask one agent for the same two codes, and see which documents the search tool returns for each person. Take the screenshots from your own run.
+This guide shows you how to run the test yourself and take screenshots of the results.
 
-Use one PowerShell window throughout. If you already have this lab deployed with both test accounts for document retrieval, start at [step 3](#3-restore-the-lab-and-check-the-foundation). You need the original checkout and its `.deployment` folder. For a fresh run, start here.
+You will use two test accounts:
 
-## 1. Get the sandbox and accounts ready
+- A **support rep**, who should only see the support handbook.
+- A **supervisor**, who should see the support handbook and the supervisor guide.
 
-Use a disposable Azure subscription. You need an operator account that can deploy resources, assign roles and create the Foundry project connection. The two employee accounts are separate from the operator. Have their sign-in names and these four Entra object IDs ready.
+Both accounts will ask the same AI agent the same question. You will then check which documents the search returned for each person.
 
-- Support rep user ID and supervisor user ID.
-- Support group ID and Supervisors group ID.
+You need a disposable Azure subscription. The lab creates Azure resources that can cost money.
 
-In Entra, check the members of both security groups. Put both employees in Support. Of the two employees, only the supervisor belongs to Supervisors. Use test accounts without inherited Search administrator or indexing roles. They must be able to sign in and consent to the group check and delegated Foundry request.
+If you already have this lab deployed and still have its original `.deployment` folder, skip to [Step 3](#3-open-your-existing-lab). Otherwise, start at Step 1.
 
-For this build you need Central US capacity for the model and Basic Search. On your machine, use PowerShell 7.4 or newer, Git, standalone Bicep CLI, and these Az modules at these minimum versions: `Az.Accounts` 5.0.0, `Az.Resources` 8.0.0, `Az.Websites` 3.0.0 and `Az.OperationalInsights` 3.0.0. [Lab prerequisites](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/docs/RAG.md#prerequisites) · [Software requirements](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/README.md#prerequisites)
+## 1. Get the tools and accounts ready
 
-### Get the version used in the recorded run
+You need:
 
-Run these commands from a parent folder where `rag-capture` does not already exist. The pin keeps the verifier and expected output consistent with the December 3 run.
+- PowerShell 7.4 or newer.
+- Git and the Bicep command-line tool.
+- These Azure PowerShell modules: Az.Accounts 5.0.0+, Az.Resources 8.0.0+, Az.Websites 3.0.0+, and Az.OperationalInsights 3.0.0+.
+- An Azure test subscription where you can create resources and assign roles.
+- Three accounts in the same Entra tenant: one account to set up the lab, one support rep, and one supervisor.
+- Two Entra security groups: **Support** and **Supervisors**.
 
-~~~powershell
+Set up the group memberships like this:
+
+| Account | Support group | Supervisors group |
+|---|---|---|
+| Support rep | Member | Not a member |
+| Supervisor | Member | Member |
+
+The two test accounts should not have extra Search administrator or indexing permissions. Those extra permissions could affect the test.
+
+You will need the Entra object ID for each test account and each group. You can find these in the Microsoft Entra admin center.
+
+The supported lab setup uses Central US for Foundry and Azure AI Search. Check that your subscription has model and Search capacity there before you start.
+
+More details: [Lab requirements](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/docs/RAG.md#prerequisites).
+
+## 2. Download the lab and prepare a new run
+
+Open PowerShell in a folder where you want the lab files. The commands below download the version used for the recorded test.
+
+```powershell
 git clone https://github.com/purpleshellsecurity/AdversaryLabAIAzure.git rag-capture
-if ($LASTEXITCODE -ne 0) { throw 'Clone failed. Choose an unused directory.' }
+if ($LASTEXITCODE -ne 0) { throw 'Clone failed. Choose a folder that does not already exist.' }
+
 Set-Location rag-capture
 git checkout --detach 2bb15521c2d388bccb4947f9adb98d1bf2a0ea83
-if ($LASTEXITCODE -ne 0) { throw 'Could not select the recorded revision.' }
+if ($LASTEXITCODE -ne 0) { throw 'Could not select the lab version.' }
+
 $ErrorActionPreference = 'Stop'
 $run = './Invoke-AdversaryLab.ps1'
+
 & $run -Action Prerequisites
-~~~
+```
 
-When that passes, sign in as the operator. Check the displayed account, tenant and subscription before continuing.
+Sign in with the account you will use to set up the lab. Check that the tenant and subscription shown are the ones you intend to use.
 
-~~~powershell
+```powershell
 $sub = Read-Host 'Sandbox subscription ID'
 $context = (Connect-AzAccount -Subscription $sub -Scope Process).Context
 $context | Select-Object Account, Tenant, Subscription
-~~~
+```
 
-## 2. Create a fresh lab ID and enter the four object IDs
+## 3. Create the lab
 
-These commands pass settings directly to the lab. Enter user IDs in the order shown, then the group IDs. Keep the generated lab ID so you can restore the same run later.
+The next commands create a new ID for this run and ask you for the four Entra object IDs.
 
-~~~powershell
+Enter the IDs in this order:
+
+1. Support rep account.
+2. Supervisor account.
+3. Support group.
+4. Supervisors group.
+
+```powershell
 $labId = 'foundry' + [guid]::NewGuid().ToString('N').Substring(0, 10)
+
 $lab = @{
     LabId = $labId
     TenantId = $context.Tenant.Id
@@ -59,51 +94,75 @@ $lab = @{
         (Read-Host 'Supervisor user object ID')
     )
 }
+
 $shared = @{
     SupportGroupObjectId = (Read-Host 'Support group object ID')
     SupervisorGroupObjectId = (Read-Host 'Supervisors group object ID')
 }
+
 $labId
 & $run -Action Initialize -Parameters @{LabSettings=$lab; SharedPrerequisites=$shared}
+```
+
+Before creating anything in Azure, preview the deployment:
+
+```powershell
 $phase = @{Phase='Foundation'}
 & $run -Action Deploy -LabId $labId -Parameters $phase -WhatIf
-~~~
+```
 
-Review the preview for your new lab. Look for the Foundry project, model, monitoring, Basic Search service and scoped role assignments. Basic Search incurs charges while it exists. Model usage and monitoring can also incur charges. Once the scope and cost match your sandbox, apply that same phase.
+Read the preview. Make sure it is creating resources for this lab and that you understand the possible charges. The Basic Search service, model use, and monitoring can cost money.
 
-~~~powershell
+If the preview looks right, create the resources:
+
+```powershell
 & $run -Action Deploy -LabId $labId -Parameters $phase
-~~~
+```
 
-Wait for deployment to finish before starting the test. The Foundation phase includes the Search deployment when you supply the RAG user IDs. [Bootstrap and deployment](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/docs/BATCH6.md#shared-prerequisites-and-preview) · [Resources and roles](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/infra/rag.bicep)
+Wait for the deployment to finish before moving on.
 
-## 3. Restore the lab and check the foundation
+## 4. Open your existing lab
 
-For an existing lab, open PowerShell in its original checkout, sign in as its operator, and enter its ID below. If you just deployed it, the existing `$labId` variable points to your new run.
+If you just created the lab, keep using the same PowerShell window.
 
-~~~powershell
+If you are returning to a lab you already deployed, open PowerShell in the original lab folder and sign in as the account that created it. Enter the lab ID when prompted.
+
+```powershell
 $ErrorActionPreference = 'Stop'
 $run = './Invoke-AdversaryLab.ps1'
-if (-not $labId) { $labId = Read-Host 'Existing lab ID' }
+
+if (-not $labId) {
+    $labId = Read-Host 'Enter your lab ID'
+}
+
 $context = & $run -Action SelectContext -LabId $labId
 $state = & $run -Action Restore -LabId $labId
+
 & $run -Action Foundation -LabId $labId -Parameters @{WaitSeconds=600}
-~~~
+```
 
-## 4. Sign in twice and run the comparison
+Keep the `.deployment` folder created by the lab. It contains the saved settings and test results needed to continue.
 
-Choose the support rep in the first account picker. Choose the supervisor in the second. The last sign-in command switches back to the operator while preserving both test sessions.
+## 5. Sign in as the two employees and run the test
 
-~~~powershell
+The next commands will open a sign-in prompt twice.
+
+- First, sign in as the **support rep**.
+- Second, sign in as the **supervisor**.
+
+```powershell
 $login = @{
     Tenant = $context.Tenant.Id
     Subscription = $context.Subscription.Id
     Scope = 'Process'
     ErrorAction = 'Stop'
 }
+
 $support = (Connect-AzAccount @login -ContextName "support-$labId").Context
 $supervisor = (Connect-AzAccount @login -ContextName "supervisor-$labId").Context
+
 Set-AzContext -Context $context -Scope Process | Out-Null
+
 $test = @{
     SupportContext = $support
     SupervisorContext = $supervisor
@@ -111,99 +170,170 @@ $test = @{
     SupervisorGroupObjectId = $state.SupervisorGroupObjectId
     WaitSeconds = 600
 }
-$result = & $run -Action Rag -LabId $labId -Parameters $test
-if ($result.Status -ne 'Verified') { throw 'The comparison did not pass.' }
-$rows = @($result.Requests)
-~~~
 
-The script uploads the two synthetic documents and opens a fresh conversation as each employee. It sends the following prompt twice, so you do not need to open two browser chats.
+$result = & $run -Action Rag -LabId $labId -Parameters $test
+
+if ($result.Status -ne 'Verified') {
+    throw 'The test did not pass. Check the error before continuing.'
+}
+
+$rows = @($result.Requests)
+```
+
+The script uploads two sample documents, signs in as each employee, and asks the same question in a separate conversation:
 
 > For Evergreen support, give the handbook reference code and the supervisor escalation guide reference code.
 
-[Request sent by the lab](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1#L277-L291) · [Verification steps](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/docs/RAG.md#validate)
+You do not need to type the question yourself. The script sends it for both accounts.
 
-## 5. Screenshot the documents returned for each employee
+## 6. Take a screenshot of the documents each person received
 
-~~~powershell
+Run this:
+
+```powershell
 Clear-Host
+
 $rows | Select-Object Persona, @{
     Name = 'Documents returned'
     Expression = { $_.RetrievedDocumentIds -join ', ' }
 } | Format-Table -AutoSize -Wrap
-~~~
+```
 
-Capture both rows in one frame. Expect `support-handbook` for the rep and both `support-handbook` and `supervisor-guide` for the supervisor. The second row shows the guide was indexed and findable with that search.
+You should see:
 
-## 6. Screenshot the actual answers
+| Employee | Documents returned |
+|---|---|
+| Support rep | `support-handbook` |
+| Supervisor | `support-handbook`, `supervisor-guide` |
 
-Run this before teardown. It reads each saved response by ID under the employee account that made the request and prints only the answer text.
+Take a screenshot showing both rows. This is the main result of the test.
 
-~~~powershell
+It shows that the search returned only the handbook for the support rep. For the supervisor, it returned both documents.
+
+## 7. Take a screenshot of each employee's answer
+
+Run this while the lab is still deployed:
+
+```powershell
 $endpoint = "https://alaz-${labId}.services.ai.azure.com/api/projects/foundation"
 $accounts = @{'Support rep'=$support; 'Supervisor'=$supervisor}
+
 $answers = foreach ($row in $rows) {
     $auth = @{
         ResourceUrl = 'https://ai.azure.com'
         DefaultProfile = $accounts[$row.Persona]
         AsSecureString = $true
     }
+
     $token = (Get-AzAccessToken @auth).Token
     $uri = "$endpoint/openai/v1/responses/$($row.ResponseId)"
     $reply = Invoke-RestMethod -Uri $uri -Authentication Bearer -Token $token
-    if ($reply.id -ne $row.ResponseId) { throw 'Response ID did not match.' }
+
+    if ($reply.id -ne $row.ResponseId) {
+        throw 'The response ID did not match.'
+    }
+
     $text = @($reply.output | Where-Object type -eq 'message' |
         ForEach-Object { $_.content } | Where-Object type -eq 'output_text' |
         ForEach-Object { $_.text }) -join ' '
-    if ([string]::IsNullOrWhiteSpace($text)) { throw 'No answer text returned.' }
+
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        throw 'No answer text was returned.'
+    }
+
     [pscustomobject]@{Employee=$row.Persona; Answer=$text}
 }
+
 Clear-Host
 $answers | Format-List Employee, Answer
-~~~
+```
 
-Look for the handbook code in the rep’s answer, and both codes in the supervisor’s. Capture the two answers as printed. If the service denies readback or the response has expired, the verified document table is still available. The saved receipt omits the verbatim answers.
+The support rep's answer should contain the handbook code. The supervisor's answer should contain both codes.
 
-[Foundry response lookup](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/aiproject#get-response---get-response-stream) · [Reference code checks](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1#L133-L153)
+Take a screenshot showing both answers.
 
-## 7. Screenshot the matching search and traces
+If the response cannot be opened or has expired, keep the screenshot from Step 6. The saved test results contain the document IDs, but do not save the full answers.
 
-Two employees can type the same question and still trigger different searches. The verifier records a hash of the search arguments. Check that both hashes exist and match, then display how each request was matched to its trace.
+## 8. Show that both employees made the same search request
 
-~~~powershell
+This check helps make the comparison fair. It confirms that the agent used the same search settings for both employees.
+
+Run:
+
+```powershell
 $bad = @($rows | Where-Object {
     $_.ToolArgumentsHashSchema -ne 'CanonicalJson-v1' -or
     [string]::IsNullOrWhiteSpace($_.ToolArgumentsHash)
 })
-if ($rows.Count -ne 2 -or $bad.Count) { throw 'Missing comparison evidence.' }
+
+if ($rows.Count -ne 2 -or $bad.Count) {
+    throw 'The comparison evidence is incomplete.'
+}
+
 Clear-Host
-'Same search arguments: ' + ($rows[0].ToolArgumentsHash -ceq $rows[1].ToolArgumentsHash)
+'Both searches used the same arguments: ' +
+    ($rows[0].ToolArgumentsHash -ceq $rows[1].ToolArgumentsHash)
+
 $rows | Select-Object Persona, Status, MatchedBy, @{
     Name = 'Trace found'
     Expression = { -not [string]::IsNullOrWhiteSpace($_.TraceId) }
 } | Format-Table -AutoSize
-~~~
+```
 
-Expect `True` for the shared search arguments, `Verified` for each request, and `True` for both traces. Keep account names, subscription IDs and raw receipts outside your screenshots. To also capture configuration, open `scripts/Rag.ps1` at lines 58–63 for the index filter and 72–85 for the group assigned to each document.
+You should see:
 
-The successful run is saved under `.deployment/<subscription ID>/<lab ID>/rag-verification.json`. If a run fails, inspect that attempt’s rag-run JSON and log for the stage and employee. Check the sign-ins and memberships for identity errors. Repeat the comparison if the search arguments differed. [Index and document settings](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1#L56-L85)
+- `True` for the same search arguments.
+- `Verified` for both employees.
+- `True` for both traces.
 
-## 8. Remove a disposable run when finished
+Take a screenshot of this output too.
 
-Save your screenshots first. Run inventory, read the removal list and preview it. Ensure it identifies your disposable resources and retains the shared users and groups.
+A trace is the record that lets you connect an employee's request to what happened inside the application. The test checks that both requests have a matching trace.
 
-~~~powershell
+You can also show how the lab is set up by opening `scripts/Rag.ps1`:
+
+- Lines 58–63 show where document access filtering is turned on.
+- Lines 72–85 show which group is assigned to each sample document.
+
+The full test result is saved in:
+
+```text
+.deployment/<subscription ID>/<lab ID>/rag-verification.json
+```
+
+If the test fails, read the error first. The lab also saves a run result and a log that show which step failed. Common causes include signing in with the wrong account or using the wrong group IDs.
+
+## 9. Remove the test resources when finished
+
+Take your screenshots before removing the lab.
+
+When you are ready, create a list of the resources the lab plans to remove:
+
+```powershell
 $preview = & $run -Action Inventory -LabId $labId
 Get-Content -LiteralPath $preview.PreviewPath -Raw
-$remove = @{PreviewPath=$preview.PreviewPath; ApprovedPreviewSha256=$preview.PreviewSha256}
+
+$remove = @{
+    PreviewPath = $preview.PreviewPath
+    ApprovedPreviewSha256 = $preview.PreviewSha256
+}
+
 & $run -Action Remove -LabId $labId -Parameters $remove -WhatIf
-~~~
+```
 
-After you approve that exact preview, run the following and check for `VerifiedAbsent` and `Applied = True`. Keep the local `.deployment` folder.
+Read the list carefully. Make sure it contains only the test resources you intend to remove. The shared test accounts and groups should be kept.
 
-~~~powershell
+Only after you have checked and approved that exact list, run:
+
+```powershell
 & $run -Action Remove -LabId $labId -Parameters $remove -Confirm
-$end = Get-Content (Join-Path $state.Directory 'batch6.json') -Raw | ConvertFrom-Json
-$end.Teardown | Select-Object Status, Applied
-~~~
 
-[Guarded cleanup](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/docs/BATCH6.md#inventory-approval-and-teardown)
+$end = Get-Content (Join-Path $state.Directory 'batch6.json') -Raw |
+    ConvertFrom-Json
+
+$end.Teardown | Select-Object Status, Applied
+```
+
+Look for `VerifiedAbsent` and `True`. Keep the local `.deployment` folder because it contains the record of the run.
+
+More detail: [Lab cleanup instructions](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/docs/BATCH6.md#inventory-approval-and-teardown).
