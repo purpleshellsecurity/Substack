@@ -1,36 +1,89 @@
-# Which documents did my Azure AI agent retrieve for each employee?
+# The AI Gave the Right Answer. That Wasn't Enough.
 
-I asked the same Microsoft Foundry agent for two reference codes. Signed in as a support rep, I got the code from the support handbook. Signed in as a supervisor, I got that code and a second one from the supervisor escalation guide.
+I asked the same Microsoft Foundry agent for two reference codes. Signed in as a support rep, I got the code from the support handbook. Signed in as a supervisor, I got that code and a second one from the supervisor guide.
 
-Both answers looked right. But if I were reviewing this application before it went into production, I’d still have a question. When the support rep asked, did the search return only the handbook? Or did the agent receive both documents and leave the supervisor code out of its answer?
+Both answers were correct. But I wanted to know what happened before the agent generated them.
 
-Those two outcomes would look the same to the employee. I wanted to see which one happened.
+I wanted to see which documents Azure AI Search actually returned for each employee.
 
-## Where the document permissions come from
+## Setting up the test
 
-I built the lab around an internal support assistant and two synthetic documents. When I uploaded the handbook, I tagged it with the ID of the Support group. I tagged the escalation guide with the ID of the Supervisors group. My test rep belongs to Support. My test supervisor belongs to both groups.
+I built an internal support assistant using Microsoft Foundry and Azure AI Search.
 
-Both employees used the same agent and the same Azure AI Search index. The Foundry project had a managed identity with the `Search Index Data Reader` role, which let the application query Search. I also turned on document permission filtering in the index and told Search which field held each document’s allowed groups. In this lab, that field was `groupIds`.
+The assistant has access to two synthetic documents:
 
-When an employee called the agent, Foundry Agent Service passed the employee’s identity along with the search request. Search used their Entra group membership to decide which documents to return. [Lab configuration](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1#L56-L85) · [How Foundry passes user identity](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/foundry-iq-connect)
+- **Support handbook:** Available to everyone in the Support group.
+- **Supervisor guide:** Available only to members of the Supervisors group.
 
-## What the search tool returned
+I created two test employees in Microsoft Entra ID. The support rep belongs to the Support group. The supervisor belongs to both Support and Supervisors.
 
-I started a fresh conversation for each employee and used the same prompt both times.
+Both employees use the same Foundry agent and Azure AI Search index.
+
+I configured document permissions in the Search index using a `groupIds` field. Permission filtering is enabled on the index, and each document has the Entra group ID allowed to access it.
+
+The Foundry project has a managed identity with permission to query Azure AI Search. When an employee calls the agent, Foundry passes the employee's delegated identity to Search. Search uses that identity and the employee's group memberships to filter the documents it returns. [Lab configuration](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1#L56-L85) · [Foundry user delegation](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/user-delegation)
+
+## Running the same test for both employees
+
+I used the same prompt for both accounts:
 
 > For Evergreen support, give the handbook reference code and the supervisor escalation guide reference code.
 
-Asking the same question twice still leaves room for the agent to run two different searches. I checked the arguments the agent actually sent to the retrieval tool. If they differ between users, the comparison fails.
+The test creates a fresh conversation for each employee and invokes the same agent version.
 
-Here’s what the tool returned in the recorded lab run.
+It also checks that both requests use the same retrieval arguments. This matters because I don't want to compare two different searches and attribute the difference to permissions.
 
-| Signed in as | Document IDs returned |
-| --- | --- |
+Here's what the retrieval tool returned:
+
+| Employee | Documents returned |
+|---|---|
 | Support rep | `support-handbook` |
 | Supervisor | `support-handbook`, `supervisor-guide` |
 
-The supervisor’s result matters. It shows the escalation guide was indexed and findable with that search. For the rep, the same search returned only the handbook. I also checked the reference codes in each answer and matched both response IDs to their traces. [Verification code](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1#L277-L322) · [Recorded results](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/cc707a911b5fdc6f64a8cfa0b9d31b6754c8c61a/RELEASE-CANDIDATE.md#L17-L22) · [Reproduce the lab](./screenshot-guide.md)
+The support rep received one document. The supervisor received two.
 
-If an application team told me its assistant respects employee permissions, this is the comparison I’d ask them to show me. Pick a document two employees should both see and a second document only one should see. Run the same search for both, then open the retrieval results alongside the answers.
+The test also checked the reference codes in the retrieved content and the agent's response. Both requests passed. [Verification code](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1) · [Reproduce the lab](./screenshot-guide.md)
 
-If you’ve reviewed an internal assistant, could your team pull up the documents returned for a particular employee’s request? I’d be interested in what you had available when you had to make that sign-off decision.
+## Looking at what Foundry recorded
+
+I wanted to go beyond the PowerShell test result, so I inspected the AI telemetry in Log Analytics. The `AppGenAIContent` table exposed the model input, tool arguments, tool results, and model response.
+
+Each interaction also had a Trace ID, Span ID, and Parent Span ID. That let me follow the individual parts of each agent execution.
+
+For the support rep, the retrieval tool returned one document: `support-handbook`. The model returned the handbook reference code and `NOT_FOUND` for the supervisor guide.
+
+For the supervisor, the retrieval tool returned two documents: `support-handbook` and `supervisor-guide`. The model returned both reference codes.
+
+The two requests used the same retrieval query variants:
+
+- `Evergreen support handbook reference code`
+- `Evergreen support supervisor escalation guide reference code`
+
+The difference was in the documents returned, not the search arguments.
+
+This is the evidence I wanted to see. The chat response tells me what the model said. The tool result shows which documents were returned to the agent.
+
+## What I'd check before approving this application
+
+If an application team brought me this design for a security review, I'd want to see this comparison.
+
+I'd also ask a few follow-up questions:
+
+- When someone loses membership in a group, how quickly does their document access change?
+- When a document's permissions change in the original document library, how are those changes reflected in Azure AI Search?
+- Who can access the AI traces containing prompts, retrieved documents, and model responses?
+- Can the team investigate a particular employee request and identify what the agent retrieved?
+
+This lab validates the configured permissions for two employees and two documents. It doesn't establish how an enterprise document synchronization process handles permission changes over time. That would need its own testing.
+
+The telemetry also raises another question. Foundry traces can contain sensitive application content, including tool results and model responses. In a production environment, I'd want to understand who can access that information and how long it's retained.
+
+## The takeaway
+
+When I review an AI application, I want to understand what happened between the employee's request and the model's answer.
+
+In this test, I could see the same agent receive the same question from two employees and retrieve different documents based on their Entra group memberships.
+
+I could also inspect those retrieval results in Foundry telemetry rather than relying on the chat transcript alone.
+
+If your team reviews internal AI assistants, can you see which documents were actually returned for a particular employee's request, or are you relying on the answer the model generated?
