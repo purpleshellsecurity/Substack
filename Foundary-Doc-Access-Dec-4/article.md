@@ -85,6 +85,6 @@ In this test, I could see the same agent receive the same question from two empl
 
 I could also inspect those retrieval results in Foundry telemetry rather than relying on the chat transcript alone.
 
-One of the labs I teach in AdversaryLab starts with two Foundry agents and one harmless test phrase. Only one agent blocks it. You use the traces and each agent’s guardrail settings to explain why.
+If you want to build security engineering skills like these, join me in [AdversaryLab](https://www.theadversarylab.com/). You’ll practice testing access controls in Azure and reading traces to see what a Foundry agent actually did.
 
-My [AdversaryLab membership](https://www.theadversarylab.com/) is $99/month and includes the 14-lab Azure Cloud & AI Security Engineering course. If you get a trace you can’t explain, bring it to my weekly live workshop and we’ll look at it together.
+The $99/month membership includes my 14-lab Azure Cloud & AI Security Engineering course. Bring your results to the weekly live workshop and we can walk through them together.
