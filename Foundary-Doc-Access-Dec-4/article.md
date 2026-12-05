@@ -25,7 +25,7 @@ I used two test employees in Microsoft Entra ID. The support rep belonged to Sup
 
 Both employees used the same Foundry agent and Azure AI Search index. The Search index had permission filtering enabled, with a `groupIds` field identifying which Entra group could access each document.
 
-The Foundry project had a managed identity with permission to query Search. For each employee request, Foundry passed that employee's delegated identity to Search so the document permissions could be evaluated in that user's context. [Lab configuration](https://github.com/purpleshellsecurity/AdversaryLabAIAzure/blob/2bb15521c2d388bccb4947f9adb98d1bf2a0ea83/scripts/Rag.ps1#L56-L85) · [Foundry user delegation](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/user-delegation)
+The Foundry project had a managed identity with permission to query Search. For each employee request, Foundry passed that employee's delegated identity to Search so the document permissions could be evaluated in that user's context. Microsoft describes this pattern in its [Foundry user delegation documentation](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/user-delegation).
 
 ## Running the test
 
@@ -100,7 +100,7 @@ Those fields can help an engineer reconstruct an agent interaction and investiga
 
 This test covers two users and two documents. It doesn't test permission revocation, synchronization of permissions from an upstream document source, or every possible agent interaction. Those would need separate tests.
 
-If you want to reproduce the lab, the [screenshot guide](./screenshot-guide.md) walks through the setup, test, and evidence collection. The [AdversaryLabAIAzure repository](https://github.com/purpleshellsecurity/AdversaryLabAIAzure) contains the lab implementation.
+I built and ran the test using my AdversaryLabAIAzure lab. The screenshots show the commands, results, and telemetry I used to follow the execution.
 
 ## Want to practice these skills?
 
